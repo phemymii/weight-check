@@ -1,0 +1,60 @@
+{
+  "name": "weight-check",
+  "version": "0.1.0",
+  "description": "Pre-install bundle checker — inspect the minified & gzipped cost of any npm dependency before you install it. The \"look before you leap\" tool.",
+  "type": "module",
+  "bin": {
+    "weight-check": "./dist/index.js",
+    "wcheck": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "start": "node dist/index.js",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "bundle-size",
+    "bundlephobia",
+    "cli",
+    "npm",
+    "dependencies",
+    "bundle",
+    "gzip",
+    "performance",
+    "web-performance",
+    "developer-tools",
+    "pre-install",
+    "bloat",
+    "tree-shaking"
+  ],
+  "author": "phemymii",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/phemymii/weight-check.git"
+  },
+  "homepage": "https://github.com/phemymii/weight-check#readme",
+  "bugs": {
+    "url": "https://github.com/phemymii/weight-check/issues"
+  },
+  "dependencies": {
+    "chalk": "^5.4.1",
+    "commander": "^12.1.0",
+    "ora": "^8.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
