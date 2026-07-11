@@ -3,7 +3,7 @@ import path from 'node:path';
 import chalk from 'chalk';
 import ora from 'ora';
 import { loadMany } from '../util/loader.js';
-import { friendlyError } from '../util/errors.js';
+import { printFailures, hardFailureCount } from '../util/failures.js';
 import { classify } from '../format/colors.js';
 import { formatBytes } from '../format/bytes.js';
 import { renderTable, bar, type Column } from '../format/table.js';
@@ -129,7 +129,9 @@ export async function scanCommand(options: ScanOptions): Promise<number> {
     .filter((r) => r.value)
     .map((r) => r.value!)
     .sort((a, b) => b.gzip - a.gzip) as PackageSize[];
-  const failures = results.filter((r) => r.error);
+  const failures = results
+    .filter((r) => r.error)
+    .map((r) => ({ spec: r.spec, error: r.error! }));
 
   if (options.json) {
     console.log(
@@ -138,25 +140,25 @@ export async function scanCommand(options: ScanOptions): Promise<number> {
           project: manifest.name ?? path.basename(root),
           totalGzip: ok.reduce((s, p) => s + p.gzip, 0),
           packages: ok.map((p) => toJson(p, options.maxBytes)),
-          failures: failures.map((f) => ({ spec: f.spec, error: f.error!.message })),
+          failures: failures.map((f) => ({ spec: f.spec, error: f.error.message })),
         },
         null,
         2,
       ),
     );
-    return computeExit(ok, options, failures.length);
+    return computeExit(ok, options, failures);
   }
 
   const title = manifest.name ?? path.basename(root);
   renderProjectScan(title, ok, failures, options);
-  return computeExit(ok, options, failures.length);
+  return computeExit(ok, options, failures);
 }
 
 /** Print the human-readable single-project scan report. */
 function renderProjectScan(
   title: string,
   ok: PackageSize[],
-  failures: { spec: string; error?: Error }[],
+  failures: { spec: string; error: Error }[],
   options: ScanOptions,
 ): void {
   console.log('');
@@ -168,11 +170,20 @@ function renderProjectScan(
 
     const totalGzip = ok.reduce((s, p) => s + p.gzip, 0);
     const totalValue = chalk.bold(classify(totalGzip).paint(formatBytes(totalGzip)));
+    const installCount = ok.filter((p) => p.source === 'install').length;
+    const bundleCount = ok.length - installCount;
     console.log('');
     console.log(
-      `  ${chalk.bold('Total install weight')}  ${totalValue} ${chalk.gray('gzipped')} ` +
+      `  ${chalk.bold('Total weight')}  ${totalValue} ${chalk.gray('(gzip / tarball)')} ` +
         chalk.gray(`across ${ok.length} packages`),
     );
+    if (installCount > 0) {
+      console.log(
+        `  ${chalk.yellow('ℹ')}  ${installCount} via npm install size` +
+          chalk.gray(` · ${bundleCount} via Bundlephobia`) +
+          chalk.gray(' — RN/Expo/native packages can\'t be browser-bundled'),
+      );
+    }
 
     const heavy = ok.filter((p) => {
       const v = classify(p.gzip).verdict;
@@ -187,13 +198,7 @@ function renderProjectScan(
     }
   }
 
-  if (failures.length > 0) {
-    console.log('');
-    console.log(chalk.gray(`  ${failures.length} package(s) could not be measured:`));
-    for (const f of failures) {
-      console.log(`  ${chalk.bold(f.spec)}  ${friendlyError(f.error!)}`);
-    }
-  }
+  printFailures(failures);
   console.log('');
 }
 
@@ -203,7 +208,8 @@ function renderScanTable(ok: PackageSize[], maxBytes?: number): string {
   const columns: Column[] = [
     { header: 'Package', align: 'left' },
     { header: 'Version', align: 'left' },
-    { header: 'Min+Gzip', align: 'right' },
+    { header: 'Gzip/Tar', align: 'right' },
+    { header: 'Source', align: 'left' },
     { header: 'Share', align: 'left' },
     { header: 'Deps', align: 'right' },
   ];
@@ -211,10 +217,13 @@ function renderScanTable(ok: PackageSize[], maxBytes?: number): string {
 
   const rows = ok.map((p) => {
     const verdict = classify(p.gzip);
+    const source =
+      p.source === 'install' ? chalk.yellow('install') : chalk.gray('bundle');
     const cells = [
       chalk.white(p.name),
       chalk.gray(p.version),
       verdict.paint(formatBytes(p.gzip)),
+      source,
       bar(p.gzip, heaviest, 16, verdict.paint),
       chalk.white(String(p.dependencyCount)),
     ];
@@ -257,7 +266,9 @@ async function scanRecursive(options: ScanOptions): Promise<number> {
 
   const sizeMap = new Map<string, PackageSize>();
   for (const r of results) if (r.value) sizeMap.set(r.spec, r.value);
-  const failures = results.filter((r) => r.error);
+  const failures = results
+    .filter((r) => r.error)
+    .map((r) => ({ spec: r.spec, error: r.error! }));
 
   // How many projects each package appears in (for the "most shared" stat).
   const usageCount = new Map<string, number>();
@@ -299,13 +310,13 @@ async function scanRecursive(options: ScanOptions): Promise<number> {
             ...toJson(p, options.maxBytes),
             usedInProjects: usageCount.get(specForPackage(p, uniqueSpecs, sizeMap)) ?? 1,
           })),
-          failures: failures.map((f) => ({ spec: f.spec, error: f.error!.message })),
+          failures: failures.map((f) => ({ spec: f.spec, error: f.error.message })),
         },
         null,
         2,
       ),
     );
-    return computeExit(uniquePackages, options, failures.length);
+    return computeExit(uniquePackages, options, failures);
   }
 
   console.log('');
@@ -350,9 +361,12 @@ async function scanRecursive(options: ScanOptions): Promise<number> {
       const spec = specForPackage(p, uniqueSpecs, sizeMap);
       const used = usageCount.get(spec) ?? 1;
       const usedLabel = `${used} project${used > 1 ? 's' : ''}`;
+      const source =
+        p.source === 'install' ? chalk.yellow('install') : chalk.gray('bundle');
       return [
         chalk.white(p.name),
         verdict.paint(formatBytes(p.gzip)),
+        source,
         bar(p.gzip, maxGzip, 16, verdict.paint),
         chalk.gray(usedLabel),
       ];
@@ -361,7 +375,8 @@ async function scanRecursive(options: ScanOptions): Promise<number> {
       renderTable(
         [
           { header: 'Package', align: 'left' },
-          { header: 'Min+Gzip', align: 'right' },
+          { header: 'Gzip/Tar', align: 'right' },
+          { header: 'Source', align: 'left' },
           { header: 'Size', align: 'left' },
           { header: 'Used in', align: 'left' },
         ],
@@ -375,10 +390,10 @@ async function scanRecursive(options: ScanOptions): Promise<number> {
   const uniqueValue = chalk.bold(
     classify(uniqueFootprint).paint(formatBytes(uniqueFootprint)),
   );
-  const uniqueNote = chalk.gray(`gzipped (${uniquePackages.length} distinct packages)`);
+  const uniqueNote = chalk.gray(`(${uniquePackages.length} distinct packages)`);
   console.log('');
   console.log(
-    `  ${chalk.bold('Combined weight')}    ${combinedValue} ${chalk.gray('gzipped (counting shared deps once per project)')}`,
+    `  ${chalk.bold('Combined weight')}    ${combinedValue} ${chalk.gray('(counting shared deps once per project)')}`,
   );
   console.log(`  ${chalk.bold('Unique footprint')}   ${uniqueValue} ${uniqueNote}`);
 
@@ -393,13 +408,10 @@ async function scanRecursive(options: ScanOptions): Promise<number> {
     );
   }
 
-  if (failures.length > 0) {
-    console.log('');
-    console.log(chalk.gray(`  ${failures.length} package(s) could not be measured.`));
-  }
+  printFailures(failures);
   console.log('');
 
-  return computeExit(uniquePackages, options, failures.length);
+  return computeExit(uniquePackages, options, failures);
 }
 
 /** Resolve which spec produced a given PackageSize (for usage lookups). */
@@ -424,9 +436,14 @@ function collectSpecs(manifest: PackageJson, options: ScanOptions): string[] {
   return specs;
 }
 
-function computeExit(ok: PackageSize[], options: ScanOptions, failureCount: number): number {
+function computeExit(
+  ok: PackageSize[],
+  options: ScanOptions,
+  failures: { error: Error }[],
+): number {
   if (options.maxBytes !== undefined && ok.some((p) => p.gzip > options.maxBytes!)) {
     return 1;
   }
-  return failureCount > 0 ? 1 : 0;
+  // Soft failures (rare after npm fallback) don't fail the process — budgets do.
+  return hardFailureCount(failures) > 0 ? 1 : 0;
 }

@@ -10,9 +10,11 @@ export interface CommonOptions {
   json?: boolean;
   noCache?: boolean;
   ttlMs?: number;
-  /** Budget in bytes (gzip). Exceeding it marks the package as over-budget. */
+  /** Budget in bytes (gzip / tarball). Exceeding it marks the package as over-budget. */
   maxBytes?: number;
   timeoutMs?: number;
+  /** Only accept Bundlephobia sizes — skip npm install-size fallback. */
+  bundleOnly?: boolean;
 }
 
 /** A single row of tabular results. */
@@ -29,24 +31,25 @@ export function renderList(rows: Row[], maxBytes?: number): string {
   const columns: Column[] = [
     { header: 'Package', align: 'left' },
     { header: 'Version', align: 'left' },
-    { header: 'Min', align: 'right' },
-    { header: 'Min+Gzip', align: 'right' },
+    { header: 'Size', align: 'right' },
+    { header: 'Gzip/Tar', align: 'right' },
+    { header: 'Source', align: 'left' },
     { header: 'Deps', align: 'right' },
-    { header: 'Slow 3G', align: 'right' },
     { header: 'Verdict', align: 'left' },
   ];
   if (maxBytes !== undefined) columns.push({ header: 'Budget', align: 'left' });
 
   const body = rows.map(({ pkg, overBudget }) => {
     const verdict = classify(pkg.gzip);
-    const slow3g = downloadEstimates(pkg.gzip)[0].formatted;
+    const source =
+      pkg.source === 'install' ? chalk.yellow('install') : chalk.gray('bundle');
     const cells = [
       chalk.white(pkg.name),
       chalk.gray(pkg.version),
       chalk.white(formatBytes(pkg.size)),
       verdict.paint(formatBytes(pkg.gzip)),
+      source,
       chalk.white(String(pkg.dependencyCount)),
-      chalk.gray(slow3g),
       verdict.paint(`${verdict.glyph} ${verdict.label}`),
     ];
     if (maxBytes !== undefined) {
@@ -67,6 +70,7 @@ export function toJson(pkg: PackageSize, maxBytes?: number) {
     description: pkg.description,
     size: pkg.size,
     gzip: pkg.gzip,
+    source: pkg.source ?? 'bundle',
     dependencyCount: pkg.dependencyCount,
     hasJSModule: pkg.hasJSModule,
     hasSideEffects: pkg.hasSideEffects,

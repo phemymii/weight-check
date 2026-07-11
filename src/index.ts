@@ -19,6 +19,7 @@ interface RawCommonOptions {
   maxSize?: string;
   ttl?: string;
   timeout?: string;
+  bundleOnly?: boolean;
 }
 
 /** Attach the flags every data-fetching command shares. */
@@ -26,6 +27,7 @@ function withCommonOptions(cmd: Command): Command {
   return cmd
     .option('--json', 'output machine-readable JSON', false)
     .option('--no-cache', 'bypass the local cache and always hit the network')
+    .option('--bundle-only', 'only use Bundlephobia (skip npm install-size fallback)', false)
     .option('-m, --max-size <size>', 'budget threshold, e.g. "50kb" (exit 1 if exceeded)')
     .option('--ttl <days>', 'cache lifetime in days', '7')
     .option('--timeout <ms>', 'per-request timeout in milliseconds', '20000');
@@ -36,6 +38,7 @@ function resolveCommon(raw: RawCommonOptions): CommonOptions {
   const options: CommonOptions = {
     json: Boolean(raw.json),
     noCache: raw.cache === false,
+    bundleOnly: Boolean(raw.bundleOnly),
     ttlMs: Math.max(0, Number.parseFloat(raw.ttl ?? '7')) * 24 * 60 * 60 * 1000,
     timeoutMs: Math.max(1000, Number.parseInt(raw.timeout ?? '20000', 10)),
   };

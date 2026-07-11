@@ -12,15 +12,23 @@ export interface DependencySize {
   approximateSize: number;
 }
 
+/**
+ * Where the size numbers came from.
+ * - `bundle` — Bundlephobia minified / min+gzip (browser cost)
+ * - `install` — npm registry unpacked / tarball (install cost; used when
+ *   Bundlephobia can't build RN/Expo/native/type packages)
+ */
+export type SizeSource = 'bundle' | 'install';
+
 /** The subset of the Bundlephobia `size` payload we care about. */
 export interface PackageSize {
   name: string;
   version: string;
   description?: string;
   repository?: string;
-  /** Minified size in bytes. */
+  /** Minified size (bundle) or unpacked size (install), in bytes. */
   size: number;
-  /** Minified + gzipped size in bytes. */
+  /** Minified+gzip (bundle) or tarball size (install), in bytes. */
   gzip: number;
   /** Number of direct + transitive dependencies. */
   dependencyCount: number;
@@ -32,6 +40,8 @@ export interface PackageSize {
   /** Whether the package declares side effects (hurts tree-shaking). */
   hasSideEffects: boolean;
   scoped: boolean;
+  /** Measurement source. Defaults to `bundle` for cached legacy entries. */
+  source?: SizeSource;
 }
 
 export type BundlephobiaErrorCode =
@@ -232,5 +242,6 @@ function normalize(spec: string, data: RawSizeResponse): PackageSize {
     hasJSNext: toBool(data.hasJSNext),
     hasSideEffects: toBool(data.hasSideEffects),
     scoped: Boolean(data.scoped),
+    source: 'bundle',
   };
 }

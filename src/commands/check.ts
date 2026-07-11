@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import ora from 'ora';
 import { loadMany } from '../util/loader.js';
-import { friendlyError } from '../util/errors.js';
+import { printFailures, hardFailureCount } from '../util/failures.js';
 import { renderReport } from '../format/render.js';
 import { formatBytes } from '../format/bytes.js';
 import { renderList, toJson, type CommonOptions, type Row } from './shared.js';
@@ -10,7 +10,7 @@ import { renderList, toJson, type CommonOptions, type Row } from './shared.js';
  * Check one or more packages. A single package gets the rich, detailed report;
  * multiple packages render as a compact comparison table.
  *
- * @returns process exit code (1 when a package fails or exceeds its budget).
+ * @returns process exit code (1 when a hard failure occurs or a budget is exceeded).
  */
 export async function checkCommand(
   specs: string[],
@@ -46,17 +46,15 @@ export async function checkCommand(
     }
   }
 
-  // JSON output — machine consumable, stable shape.
   if (options.json) {
     const payload = {
       packages: ok.map((r) => toJson(r.pkg, options.maxBytes)),
       failures: failures.map((f) => ({ spec: f.spec, error: f.error.message })),
     };
     console.log(JSON.stringify(payload, null, 2));
-    return failures.length > 0 || overBudgetCount > 0 ? 1 : 0;
+    return hardFailureCount(failures) > 0 || overBudgetCount > 0 ? 1 : 0;
   }
 
-  // Human output.
   if (ok.length === 1 && failures.length === 0) {
     console.log(renderReport(ok[0].pkg));
     printBudgetNote(ok[0], options);
@@ -66,15 +64,10 @@ export async function checkCommand(
     printTotals(ok);
   }
 
-  if (failures.length > 0) {
-    console.log('');
-    for (const f of failures) {
-      console.log(`  ${chalk.bold(f.spec)}  ${friendlyError(f.error)}`);
-    }
-  }
+  printFailures(failures);
   console.log('');
 
-  return failures.length > 0 || overBudgetCount > 0 ? 1 : 0;
+  return hardFailureCount(failures) > 0 || overBudgetCount > 0 ? 1 : 0;
 }
 
 function printBudgetNote(row: Row, options: CommonOptions): void {
@@ -92,8 +85,14 @@ function printBudgetNote(row: Row, options: CommonOptions): void {
 function printTotals(rows: Row[]): void {
   const totalGzip = rows.reduce((sum, r) => sum + r.pkg.gzip, 0);
   const totalMin = rows.reduce((sum, r) => sum + r.pkg.size, 0);
+  const installCount = rows.filter((r) => r.pkg.source === 'install').length;
   console.log('');
   console.log(
-    `  ${chalk.bold('Total')}  ${chalk.gray(formatBytes(totalMin) + ' min,')} ${chalk.bold(formatBytes(totalGzip))} ${chalk.gray('gzipped across ' + rows.length + ' packages')}`,
+    `  ${chalk.bold('Total')}  ${chalk.gray(formatBytes(totalMin) + ',')} ${chalk.bold(formatBytes(totalGzip))} ${chalk.gray('across ' + rows.length + ' packages')}`,
   );
+  if (installCount > 0) {
+    console.log(
+      `  ${chalk.yellow('ℹ')}  ${installCount} measured via npm install size (not browser bundle)`,
+    );
+  }
 }

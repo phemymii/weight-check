@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import ora from 'ora';
 import { loadMany } from '../util/loader.js';
-import { friendlyError } from '../util/errors.js';
+import { printFailures, hardFailureCount } from '../util/failures.js';
 import { classify } from '../format/colors.js';
 import { formatBytes, formatDelta } from '../format/bytes.js';
 import { downloadEstimates } from '../format/time.js';
@@ -29,7 +29,9 @@ export async function compareCommand(
   spinner?.stop();
 
   const ok = results.filter((r) => r.value).map((r) => r.value!) as PackageSize[];
-  const failures = results.filter((r) => r.error);
+  const failures = results
+    .filter((r) => r.error)
+    .map((r) => ({ spec: r.spec, error: r.error! }));
 
   if (options.json) {
     console.log(
@@ -38,20 +40,17 @@ export async function compareCommand(
           packages: [...ok]
             .sort((a, b) => a.gzip - b.gzip)
             .map((p) => toJson(p, options.maxBytes)),
-          failures: failures.map((f) => ({ spec: f.spec, error: f.error!.message })),
+          failures: failures.map((f) => ({ spec: f.spec, error: f.error.message })),
         },
         null,
         2,
       ),
     );
-    return failures.length > 0 ? 1 : 0;
+    return hardFailureCount(failures) > 0 ? 1 : 0;
   }
 
   if (ok.length === 0) {
-    console.log('');
-    for (const f of failures) {
-      console.log(`  ${chalk.bold(f.spec)}  ${friendlyError(f.error!)}`);
-    }
+    printFailures(failures);
     console.log('');
     return 1;
   }
@@ -63,7 +62,8 @@ export async function compareCommand(
   const columns: Column[] = [
     { header: '', align: 'left' },
     { header: 'Package', align: 'left' },
-    { header: 'Min+Gzip', align: 'right' },
+    { header: 'Gzip/Tar', align: 'right' },
+    { header: 'Source', align: 'left' },
     { header: 'vs lightest', align: 'right' },
     { header: 'Relative', align: 'left' },
     { header: 'Slow 3G', align: 'right' },
@@ -77,10 +77,13 @@ export async function compareCommand(
     const deltaText = isWinner
       ? chalk.green('baseline')
       : chalk.gray(formatDelta(delta));
+    const source =
+      p.source === 'install' ? chalk.yellow('install') : chalk.gray('bundle');
     return [
       marker,
       isWinner ? chalk.bold.green(p.name) : chalk.white(p.name),
       verdict.paint(formatBytes(p.gzip)),
+      source,
       deltaText,
       bar(p.gzip, heaviest.gzip, 18, verdict.paint),
       chalk.gray(downloadEstimates(p.gzip)[0].formatted),
@@ -100,12 +103,7 @@ export async function compareCommand(
     );
   }
 
-  if (failures.length > 0) {
-    console.log('');
-    for (const f of failures) {
-      console.log(`  ${chalk.bold(f.spec)}  ${friendlyError(f.error!)}`);
-    }
-  }
+  printFailures(failures);
   console.log('');
-  return failures.length > 0 ? 1 : 0;
+  return hardFailureCount(failures) > 0 ? 1 : 0;
 }

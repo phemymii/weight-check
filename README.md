@@ -117,7 +117,6 @@ weight-check scan -r --depth 3 --dev       # go 3 levels deep, include devDepend
 ├────────────────────┼──────┼──────────┼────────────────────┤
 │ @arch-atlas/core   │    5 │   1.6 MB │ ██████████████████ │
 │ @arch-atlas/web    │    4 │ 525.8 KB │ ██████░░░░░░░░░░░░ │
-│ my-health-our-way  │    4 │ 214.6 KB │ ██░░░░░░░░░░░░░░░░ │
 │ …                  │      │          │                    │
 └────────────────────┴──────┴──────────┴────────────────────┘
 
@@ -162,6 +161,7 @@ These flags work on `check` (default), `compare`, and `scan`:
 | `-m, --max-size <size>` | Budget threshold, e.g. `50kb`, `1.5mb`, `2048`. Exits `1` if exceeded. | — |
 | `--json` | Emit machine-readable JSON. | `false` |
 | `--no-cache` | Bypass the local cache and always hit the network. | — |
+| `--bundle-only` | Only use Bundlephobia — skip the npm install-size fallback. | `false` |
 | `--ttl <days>` | Cache lifetime in days. | `7` |
 | `--timeout <ms>` | Per-request timeout. | `20000` |
 
@@ -200,9 +200,10 @@ weight-check cache clear     # remove all cached sizes
 
 ## Notes & limitations
 
-- Sizes come from [Bundlephobia](https://bundlephobia.com); some packages can't be built by their service (e.g. `@types/*` type-only packages), and those are reported as unmeasurable rather than failing the whole run.
+- **Two size sources.** Web-friendly packages get true **bundle** sizes from [Bundlephobia](https://bundlephobia.com) (minified + gzip). React Native, Expo, native modules, and `@types/*` packages can't be browser-bundled, so weight-check automatically falls back to **npm install size** (unpacked on disk + published tarball). Rows are labelled `bundle` or `install` so you always know which you're looking at.
+- Use `--bundle-only` if you want to skip the fallback and only accept Bundlephobia numbers.
 - Version ranges in `package.json` (`^1.2.3`) are pinned to their base version (`1.2.3`) when scanning; non-semver specs (`workspace:*`, git URLs, `latest`) fall back to the latest published version.
-- The reported sizes reflect the package on its own — real-world impact depends on your bundler, tree-shaking, and code you actually import.
+- Bundle sizes reflect the package on its own — real-world impact depends on your bundler, tree-shaking, and code you actually import. Install sizes are a different (still useful) signal: how heavy the dependency is to download and unpack.
 
 ## License
 

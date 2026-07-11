@@ -1,8 +1,10 @@
 import {
+  BundlephobiaError,
   fetchPackageSize,
   type FetchOptions,
   type PackageSize,
 } from '../api/bundlephobia.js';
+import { fetchNpmInstallSize, parseSpec } from '../api/npm.js';
 import { getCached, setCached } from '../cache/cache.js';
 
 export interface LoadOptions extends FetchOptions {
@@ -10,9 +12,58 @@ export interface LoadOptions extends FetchOptions {
   noCache?: boolean;
   /** Cache time-to-live in ms. */
   ttlMs?: number;
+  /**
+   * Skip the npm-registry fallback and only accept Bundlephobia sizes.
+   * Useful when you specifically want browser-bundle cost.
+   */
+  bundleOnly?: boolean;
 }
 
-/** Resolve a package spec, using the local cache when possible. */
+/**
+ * Packages Bundlephobia essentially never builds — skip straight to npm
+ * install size so Expo/RN scans don't sit on 12s timeouts per package.
+ */
+export function likelyUnbundlable(spec: string): boolean {
+  const { name } = parseSpec(spec);
+  if (name.startsWith('@types/')) return true;
+  if (name.startsWith('@expo/') || name === 'expo' || name.startsWith('expo-')) {
+    return true;
+  }
+  if (
+    name.startsWith('@react-native') ||
+    name.startsWith('react-native') ||
+    name.includes('react-native')
+  ) {
+    return true;
+  }
+  // Common native-only ecosystems Bundlephobia can't webpack.
+  if (
+    name.startsWith('@shopify/react-native') ||
+    name.startsWith('@gorhom/') ||
+    name.startsWith('@stripe/stripe-react-native') ||
+    name.startsWith('@lodev09/react-native')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Errors where Bundlephobia can't measure the package but npm still can. */
+function isFallbackWorthy(err: unknown): boolean {
+  if (!(err instanceof BundlephobiaError)) return false;
+  return (
+    err.code === 'BUILD_ERROR' ||
+    err.code === 'TIMEOUT' ||
+    err.code === 'UNKNOWN' ||
+    (err.code === 'PACKAGE_NOT_FOUND' &&
+      /unsupported|cannot be built|type packages/i.test(err.message))
+  );
+}
+
+/**
+ * Resolve a package spec: Bundlephobia first (true browser cost), then fall
+ * back to npm install size for packages BP can't build (RN, Expo, native…).
+ */
 export async function loadPackageSize(
   spec: string,
   options: LoadOptions = {},
@@ -21,9 +72,39 @@ export async function loadPackageSize(
     const cached = getCached(spec, options.ttlMs);
     if (cached) return cached;
   }
-  const value = await fetchPackageSize(spec, options);
-  setCached(spec, value);
-  return value;
+
+  // Known-unbundlable → npm install size immediately.
+  if (!options.bundleOnly && likelyUnbundlable(spec)) {
+    const value = await fetchNpmInstallSize(spec, {
+      timeoutMs: options.timeoutMs ?? 20_000,
+    });
+    setCached(spec, value);
+    return value;
+  }
+
+  // With fallback enabled, fail Bundlephobia faster — don't burn a minute
+  // retrying a package it will never build.
+  const bpOptions: FetchOptions = {
+    ...options,
+    retries: options.bundleOnly ? (options.retries ?? 2) : Math.min(options.retries ?? 1, 1),
+    timeoutMs: options.bundleOnly
+      ? (options.timeoutMs ?? 20_000)
+      : Math.min(options.timeoutMs ?? 12_000, 12_000),
+  };
+
+  try {
+    const value = await fetchPackageSize(spec, bpOptions);
+    setCached(spec, value);
+    return value;
+  } catch (err) {
+    if (options.bundleOnly || !isFallbackWorthy(err)) throw err;
+
+    const value = await fetchNpmInstallSize(spec, {
+      timeoutMs: options.timeoutMs ?? 20_000,
+    });
+    setCached(spec, value);
+    return value;
+  }
 }
 
 export interface SettledResult {
